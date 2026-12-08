@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}下载未开放{% endblock %}
+{% block content %}
+<div class="card bad">
+  <h2>下载未开放：{{ seg.name }}</h2>
+  <ul class="notes">
+    {% for n in notes %}<li>{{ n }}</li>{% endfor %}
+  </ul>
+  <p><a class="btn subtle" href="{{ url_for('volume', vol=vol) }}">返回目录重建</a></p>
+</div>
+{% endblock %}

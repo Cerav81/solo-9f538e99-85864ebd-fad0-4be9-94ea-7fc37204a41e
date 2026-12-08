@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <h2>带卷列表</h2>
+  <p class="muted">带段库：<span class="mono">{{ tapes_root }}</span>（只读挂载，段为编号的未压缩 tar 文件）。
+     选择一卷进入目录重建；可先整卷核验，也可先列待验项、按需逐段核验。</p>
+  {% if volumes %}
+  <table>
+    <tr><th>带卷</th><th>段数</th><th>操作</th></tr>
+    {% for v in volumes %}
+    <tr>
+      <td class="mono">{{ v.name }}</td>
+      <td>{{ v.segments }}</td>
+      <td><a class="btn" href="{{ url_for('volume', vol=v.name) }}">重建目录</a></td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% else %}
+  <p class="warn">未发现带卷。请确认带段库目录已挂载并生成模拟带段
+     （<span class="mono">tools/make_fixtures.py</span> 或 compose 的 seed 服务）。</p>
+  {% endif %}
+</div>
+{% endblock %}

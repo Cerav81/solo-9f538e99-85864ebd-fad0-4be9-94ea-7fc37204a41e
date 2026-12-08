@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}目录重建 · {{ vol }}{% endblock %}
+{% block content %}
+<div class="card">
+  <h2>带卷 {{ vol }} · 目录重建</h2>
+  <p>
+    <form class="inline" method="post" action="{{ url_for('rescan', vol=vol) }}">
+      <button type="submit" class="subtle">重新扫描（重建目录）</button>
+    </form>
+    <form class="inline" method="post" action="{{ url_for('verify_all', vol=vol) }}">
+      <button type="submit">核验整卷</button>
+    </form>
+  </p>
+  <p>
+    <form class="inline" method="get" action="{{ url_for('lookup', vol=vol) }}">
+      按差异包编号查找：<input type="text" name="no" placeholder="备份号">
+      <button type="submit">查找</button>
+    </form>
+  </p>
+  <p class="muted">扫描只做结束块结构检查并读取 meta.json（不计校验读量）；
+     “待核验”段可整卷核验或逐段按需核验，正文读量计入页首“重建”桶。</p>
+</div>
+
+<div class="card">
+<table>
+  <tr>
+    <th>段文件</th><th>备份号</th><th>类型</th><th>基线登记</th>
+    <th>状态 / 原因</th><th>段摘要</th><th>大小</th><th>操作</th>
+  </tr>
+  {% for seg in cat.segments %}
+  <tr>
+    <td class="mono">{{ seg.name }}</td>
+    <td>{{ seg.backup_no if seg.backup_no is not none else "—" }}</td>
+    <td>{{ seg.kind_label }}</td>
+    <td class="mono">
+      {% if seg.kind == "diff" %}
+        #{{ seg.baseline_no }} · {{ seg.baseline_sha256[:12] }}…
+      {% else %}—{% endif %}
+    </td>
+    <td>
+      {% if seg.status == "pending" %}<span class="st-pending">待核验</span>
+      {% elif seg.status == "ok" %}<span class="st-ok">可用</span>
+      {% else %}<span class="st-bad">不可用</span><br>
+        <span class="err">{{ seg.reason }}</span>{% endif %}
+    </td>
+    <td class="mono">{{ seg.digest[:12] + "…" if seg.digest else "—" }}</td>
+    <td>{{ seg.size }}</td>
+    <td>
+      {% if seg.status == "pending" %}
+        <form class="inline" method="post"
+              action="{{ url_for('verify_one', vol=vol, segname=seg.name) }}">
+          <button type="submit">核验</button>
+        </form>
+      {% elif seg.status == "ok" and seg.kind == "full" %}
+        <a class="btn" href="{{ url_for('download', vol=vol, segname=seg.name) }}">下载</a>
+      {% elif seg.status == "ok" and seg.kind == "diff" %}
+        <a class="btn" href="{{ url_for('lookup', vol=vol, no=seg.backup_no) }}">核对基线并下载</a>
+      {% else %}—{% endif %}
+    </td>
+  </tr>
+  {% endfor %}
+</table>
+</div>
+{% endblock %}

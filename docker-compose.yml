@@ -1,0 +1,29 @@
+services:
+  # 一次性生成模拟带段（编号未压缩 tar）到命名卷；带段库非空时自动跳过
+  seed:
+    build:
+      context: .
+      dockerfile: app/Dockerfile
+    command: ["python", "-I", "/srv/tools/make_fixtures.py", "/data/tapes"]
+    volumes:
+      - tapes:/data/tapes
+    restart: "no"
+
+  # 恢复页：只读挂载带段库，模拟只读磁带
+  web:
+    build:
+      context: .
+      dockerfile: app/Dockerfile
+    ports:
+      - "8000:5000"
+    environment:
+      TAPES_ROOT: /data/tapes
+      SECRET_KEY: ${SECRET_KEY:-tape-recovery-dev-key}
+    volumes:
+      - tapes:/data/tapes:ro
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+
+volumes:
+  tapes:

@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}查找 · {{ vol }}{% endblock %}
+{% block content %}
+<div class="card">
+  <h2>带卷 {{ vol }} · 按差异包编号查找</h2>
+  <form class="inline" method="get" action="{{ url_for('lookup', vol=vol) }}">
+    差异包备份号：<input type="text" name="no" value="{{ q }}" placeholder="备份号">
+    <button type="submit">查找</button>
+  </form>
+  <a class="btn subtle" href="{{ url_for('volume', vol=vol) }}">返回目录重建</a>
+  <p class="muted">查找时按需核验差异包与基线候选，正文读量计入页首“查找”桶；
+     差异包与全量基线都验过、且基线编号与摘要都匹配，才开放下载。</p>
+</div>
+
+{% for n in top_notes %}
+<div class="card bad"><p class="err">{{ n }}</p></div>
+{% endfor %}
+
+{% if results is not none %}
+  {% if not results and not top_notes %}
+  <div class="card"><p class="muted">无结果。</p></div>
+  {% endif %}
+  {% for r in results %}
+  <div class="card {{ 'ok' if r.downloads else 'bad' }}">
+    <h3>差异包 {{ r.seg.name }}（{{ r.seg.backup_no }} 号）</h3>
+    <p>段核验：
+      {% if r.seg.status == "ok" %}<span class="st-ok">通过</span>
+         （段摘要 <span class="mono">{{ r.seg.digest[:16] }}…</span>）
+      {% else %}<span class="st-bad">不通过</span>{% endif %}
+    </p>
+    {% if r.notes %}
+    <ul class="notes">
+      {% for n in r.notes %}<li>{{ n }}</li>{% endfor %}
+    </ul>
+    {% endif %}
+    {% if r.downloads %}
+      <p>合格基线：<span class="mono">{{ r.baseline.name }}</span>
+         （{{ r.baseline.backup_no }} 号全量，段摘要
+         <span class="mono">{{ r.baseline.digest[:16] }}…</span>，
+         与差异包登记一致）</p>
+      <p>
+        <a class="btn" href="{{ url_for('download', vol=vol, segname=r.seg.name) }}">下载差异包段</a>
+        <a class="btn" href="{{ url_for('download', vol=vol, segname=r.baseline.name) }}">下载基线全量段</a>
+      </p>
+    {% else %}
+      <p class="warn">缺少合格基线或差异包未过核验，本恢复点下载未开放；其余恢复点不受影响。</p>
+    {% endif %}
+  </div>
+  {% endfor %}
+{% endif %}
+{% endblock %}

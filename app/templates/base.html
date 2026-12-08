@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}磁带恢复台{% endblock %}</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body { font-family: "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif;
+         margin: 0; background: #f4f5f7; color: #1f2328; }
+  header { background: #1d3557; color: #fff; padding: 12px 20px; }
+  header h1 { margin: 0 0 4px; font-size: 20px; }
+  header h1 small { font-weight: normal; font-size: 13px; opacity: .8; }
+  header nav a { color: #a8d0ff; margin-right: 14px; font-size: 14px; }
+  .reads { margin-top: 8px; font-size: 14px; background: #16294a;
+           display: inline-block; padding: 6px 12px; border-radius: 6px; }
+  .reads b { color: #ffd166; font-variant-numeric: tabular-nums; }
+  .reads form { display: inline; }
+  .reads button { font-size: 12px; margin-left: 8px; }
+  main { max-width: 1080px; margin: 18px auto; padding: 0 16px; }
+  .card { background: #fff; border: 1px solid #d8dee4; border-radius: 8px;
+          padding: 14px 18px; margin-bottom: 16px; }
+  .card.ok { border-left: 5px solid #2da44e; }
+  .card.bad { border-left: 5px solid #cf222e; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th, td { border: 1px solid #d8dee4; padding: 6px 8px; text-align: left; }
+  th { background: #eef1f4; }
+  .st-pending { color: #9a6700; font-weight: 600; }
+  .st-ok { color: #1a7f37; font-weight: 600; }
+  .st-bad { color: #cf222e; font-weight: 600; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+  .flash { background: #fff8c5; border: 1px solid #eac54f; border-radius: 6px;
+           padding: 8px 12px; margin-bottom: 12px; font-size: 14px; }
+  .warn { color: #9a6700; }
+  .err { color: #cf222e; }
+  button, .btn { background: #1f6feb; color: #fff; border: 0; border-radius: 6px;
+                 padding: 5px 12px; font-size: 13px; cursor: pointer;
+                 text-decoration: none; display: inline-block; }
+  button.subtle, .btn.subtle { background: #57606a; }
+  .btn[disabled] { background: #94a3b8; cursor: not-allowed; }
+  form.inline { display: inline; }
+  input[type=text] { padding: 5px 8px; border: 1px solid #b6bec9;
+                     border-radius: 6px; font-size: 14px; width: 120px; }
+  .muted { color: #57606a; font-size: 13px; }
+  ul.notes { margin: 6px 0; padding-left: 20px; font-size: 14px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>磁带恢复台 <small>目录盘损毁 · 从只读带段重建目录 / 差异恢复点办理</small></h1>
+  <nav>
+    <a href="{{ url_for('index') }}">带卷列表</a>
+  </nav>
+  <div class="reads">
+    校验正文读量（不含 tar 头块与填充）：
+    重建 <b>{{ reads.rebuild }}</b> ｜ 查找 <b>{{ reads.lookup }}</b>
+    <form method="post" action="{{ url_for('reset_reads') }}">
+      <button type="submit" class="subtle">清零</button>
+    </form>
+  </div>
+</header>
+<main>
+{% with msgs = get_flashed_messages() %}
+  {% for m in msgs %}<div class="flash">{{ m }}</div>{% endfor %}
+{% endwith %}
+{% block content %}{% endblock %}
+</main>
+</body>
+</html>
