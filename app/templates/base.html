@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}磁带恢复台{% endblock %}</title>
+{% block head_extra %}{% endblock %}
 <style>
   :root { color-scheme: light; }
   * { box-sizing: border-box; }
@@ -44,6 +45,16 @@
                      border-radius: 6px; font-size: 14px; width: 120px; }
   .muted { color: #57606a; font-size: 13px; }
   ul.notes { margin: 6px 0; padding-left: 20px; font-size: 14px; }
+  .banner { border-left-width: 5px; }
+  .banner h3 { margin: 0 0 6px; font-size: 16px; }
+  .banner p { margin: 4px 0; }
+  .banner-running { border-left: 5px solid #1f6feb; background: #ddf4ff; }
+  .banner-done { border-left: 5px solid #2da44e; }
+  .banner-stale { border-left: 5px solid #d4a72c; background: #fff8c5; }
+  .banner-error { border-left: 5px solid #cf222e; background: #ffebe9; }
+  .gen-badge { font-size: 13px; font-weight: normal; color: #57606a;
+               background: #eef1f4; border-radius: 10px; padding: 2px 10px;
+               margin-left: 8px; white-space: nowrap; }
 </style>
 </head>
 <body>

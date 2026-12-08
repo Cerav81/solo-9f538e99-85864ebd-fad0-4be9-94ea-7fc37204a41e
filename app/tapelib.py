@@ -23,6 +23,13 @@
 （meta/manifest/payload 的内容），不含 512 字节头块与零填充；
 扫描列目录时读 meta 不计入校验读量。PhaseLedger 把读量按
 "rebuild"（目录重建页触发）与 "lookup"（查找/下载页触发）两桶累计。
+
+并发与目录世代：Catalog 带 generation；重扫成功即换代并原子切换
+CatalogRegistry 中的当前目录。整卷核验绑定启动时的世代，核验返回时
+若当前目录已换代，该次运行标记为 stale（过期），其结论只写旧
+Catalog 的 Segment，绝不进入新目录；重扫失败则不切换，旧目录与
+核验进度原样保留。各卷使用各自的 VolumeRuntime 锁，跨卷查找/下载
+不被同卷重扫阻塞。
 """
 from __future__ import annotations
 
@@ -32,6 +39,7 @@ import json
 import os
 import tarfile
 import threading
+import time
 from dataclasses import dataclass, field
 
 BLOCK = 512
@@ -44,6 +52,12 @@ MANIFEST_NAME = "manifest.json"
 PENDING = "pending"
 OK = "ok"
 BAD = "bad"
+
+# 整卷核验运行（VerifyRun）状态
+RUN_RUNNING = "running"   # 核验请求仍在逐段读带
+RUN_DONE = "done"         # 收尾时所绑定的目录仍是当前目录
+RUN_STALE = "stale"       # 核验期间目录被重扫换代，旧结论过期
+RUN_ERROR = "error"       # 核验过程异常中断
 
 # 不可用原因类别
 R_TAIL = "结束块不全"
@@ -144,11 +158,17 @@ class Segment:
 
 
 class Catalog:
-    """一卷磁带的目录：若干带段。"""
+    """一卷磁带的目录：若干带段。
 
-    def __init__(self, volume: str, path: str) -> None:
+    generation 是目录世代：每次成功重扫切换目录时由 CatalogRegistry 递增。
+    整卷核验绑定启动时的世代；重扫后旧 Catalog 对象仍被旧核验线程持有，
+    但其世代已不是当前世代，其核验结论不得写入新目录。
+    """
+
+    def __init__(self, volume: str, path: str, generation: int = 0) -> None:
         self.volume = volume
         self.path = path
+        self.generation = generation
         self.segments: list[Segment] = []
 
     def by_name(self, name: str) -> Segment | None:
@@ -163,6 +183,179 @@ class Catalog:
     @property
     def pending(self) -> list[Segment]:
         return [s for s in self.segments if s.status == PENDING]
+
+    def counts(self) -> dict[str, int]:
+        return {
+            "total": len(self.segments),
+            "pending": sum(1 for s in self.segments if s.status == PENDING),
+            "ok": sum(1 for s in self.segments if s.status == OK),
+            "bad": sum(1 for s in self.segments if s.status == BAD),
+        }
+
+
+@dataclass
+class VerifyRun:
+    """一次整卷核验的运行台账（绑定某个目录世代）。"""
+
+    run_id: int
+    generation: int
+    total: int
+    processed: int = 0
+    body_bytes: int = 0
+    new_verified: int = 0
+    ok: int = 0
+    bad: int = 0
+    status: str = RUN_RUNNING
+    superseded_by: int | None = None
+    error: str = ""
+    started_at: float = field(default_factory=time.time)
+    finished_at: float | None = None
+
+    def snapshot(self) -> dict:
+        return {
+            "run_id": self.run_id,
+            "generation": self.generation,
+            "total": self.total,
+            "processed": self.processed,
+            "body_bytes": self.body_bytes,
+            "new_verified": self.new_verified,
+            "ok": self.ok,
+            "bad": self.bad,
+            "status": self.status,
+            "superseded_by": self.superseded_by,
+            "error": self.error,
+        }
+
+
+class VolumeRuntime:
+    """单卷的目录指针、世代计数与核验运行状态。锁只保护这些内存状态。"""
+
+    def __init__(self, volume: str) -> None:
+        self.volume = volume
+        self.lock = threading.RLock()
+        # verify_lock 让同一卷同一时刻只有一个整卷核验循环；
+        # 重扫不获取它，因此可以立即切换目录并把旧核验标过期。
+        self.verify_lock = threading.Lock()
+        self.catalog: Catalog | None = None
+        self.generation = 0
+        self.active_run: VerifyRun | None = None
+        self.last_run: VerifyRun | None = None
+        self.last_rescan_error = ""
+        self._run_seq = 0
+
+    def next_run_id(self) -> int:
+        self._run_seq += 1
+        return self._run_seq
+
+
+class CatalogRegistry:
+    """进程内按卷管理目录世代与整卷核验运行（其他卷互不阻塞）。"""
+
+    def __init__(self) -> None:
+        self._runtimes: dict[str, VolumeRuntime] = {}
+        self._runtimes_lock = threading.Lock()
+
+    def runtime(self, volume: str) -> VolumeRuntime:
+        with self._runtimes_lock:
+            rt = self._runtimes.get(volume)
+            if rt is None:
+                rt = VolumeRuntime(volume)
+                self._runtimes[volume] = rt
+            return rt
+
+    def current(self, volume: str) -> Catalog | None:
+        rt = self.runtime(volume)
+        with rt.lock:
+            return rt.catalog
+
+    def ensure_scanned(self, volume: str, path: str) -> Catalog:
+        """取当前有效目录；首次访问时扫描并建档为第 1 代。"""
+        rt = self.runtime(volume)
+        with rt.lock:
+            if rt.catalog is not None:
+                return rt.catalog
+        cat = scan_volume(volume, path)  # 扫描 IO 在锁外进行
+        with rt.lock:
+            if rt.catalog is None:
+                rt.generation = 1
+                cat.generation = 1
+                rt.catalog = cat
+            return rt.catalog
+
+    def rescan(self, volume: str, path: str) -> tuple[Catalog, int | None]:
+        """重扫并原子切换到新世代目录。
+
+        扫描失败（目录不可读、listdir 出错等）时异常向上抛出，
+        此刻尚未触碰当前目录与进度，调用方保留旧目录即可。
+        扫描成功后切换指针，并把仍在运行的旧整卷核验标为过期。
+        返回 (新目录, 被取代的旧运行世代或 None)。
+        """
+        rt = self.runtime(volume)
+        cat = scan_volume(volume, path)  # 可能抛异常；失败则状态不变
+        superseded_gen: int | None = None
+        with rt.lock:
+            rt.generation += 1
+            cat.generation = rt.generation
+            if rt.active_run is not None and rt.active_run.status == RUN_RUNNING:
+                rt.active_run.status = RUN_STALE
+                rt.active_run.superseded_by = rt.generation
+                superseded_gen = rt.active_run.generation
+            rt.catalog = cat
+            rt.last_rescan_error = ""
+        return cat, superseded_gen
+
+    def record_rescan_error(self, volume: str, reason: str) -> None:
+        rt = self.runtime(volume)
+        with rt.lock:
+            rt.last_rescan_error = reason
+
+    def clear_rescan_error(self, volume: str) -> None:
+        rt = self.runtime(volume)
+        with rt.lock:
+            rt.last_rescan_error = ""
+
+    def begin_run(self, cat: Catalog, total: int) -> VerifyRun:
+        rt = self.runtime(cat.volume)
+        with rt.lock:
+            run = VerifyRun(run_id=rt.next_run_id(),
+                            generation=cat.generation, total=total)
+            rt.active_run = run
+            return run
+
+    def update_run(self, run: VerifyRun, processed: int, body_bytes: int) -> None:
+        run.processed = processed
+        run.body_bytes = body_bytes
+
+    def finish_run(self, run: VerifyRun, cat: Catalog, new_verified: int,
+                   ok: int, bad: int, body_bytes: int,
+                   error: str = "") -> bool:
+        """收尾整卷核验。
+
+        返回 True 表示该运行绑定的目录仍是页面当前目录（完成提示与页面
+        目录对应）；False 表示核验期间已被重扫换代，运行结论为过期。
+        """
+        rt = self.runtime(cat.volume)
+        with rt.lock:
+            run.processed = new_verified
+            run.new_verified = new_verified
+            run.ok = ok
+            run.bad = bad
+            run.body_bytes = body_bytes
+            run.finished_at = time.time()
+            run.error = error
+            if error:
+                run.status = RUN_ERROR
+            elif run.status == RUN_STALE:
+                pass  # 已由重扫标记过期
+            elif rt.catalog is cat:
+                run.status = RUN_DONE
+            else:
+                run.status = RUN_STALE
+                run.superseded_by = rt.generation
+            rt.last_run = run
+            if rt.active_run is run:
+                rt.active_run = None
+            return run.status == RUN_DONE
 
 
 def check_end_blocks(path: str) -> str | None:
@@ -224,6 +417,10 @@ def scan_volume(volume: str, path: str) -> Catalog:
 
     结构不合格（断尾等）的段直接标不可用；其余段列为待核验，
     清单与正文的核验留待整卷核验或按需核验。
+
+    单段处理出现意外异常时把该段记为结构损坏，不中断整卷扫描；
+    但目录本身无法列出（不存在/权限等）时异常向上抛出，
+    由调用方决定保留旧目录并说明重扫失败原因。
     """
     cat = Catalog(volume, path)
     for fname in sorted(os.listdir(path)):
@@ -232,13 +429,17 @@ def scan_volume(volume: str, path: str) -> Catalog:
         fpath = os.path.join(path, fname)
         if not os.path.isfile(fpath):
             continue
-        seg = Segment(name=fname, path=fpath, size=os.path.getsize(fpath))
-        meta_err = _load_meta(seg)          # 尽力读取元信息，便于定位同号基线
-        tail_err = check_end_blocks(fpath)
-        if tail_err is not None:
-            seg.fail(R_TAIL, tail_err)
-        elif meta_err is not None:
-            seg.fail(R_MISSING, meta_err)
+        seg = Segment(name=fname, path=fpath, size=0)
+        try:
+            seg.size = os.path.getsize(fpath)
+            meta_err = _load_meta(seg)          # 尽力读取元信息，便于定位同号基线
+            tail_err = check_end_blocks(fpath)
+            if tail_err is not None:
+                seg.fail(R_TAIL, tail_err)
+            elif meta_err is not None:
+                seg.fail(R_MISSING, meta_err)
+        except Exception as e:  # 单段异常不拖垮整卷目录重建
+            seg.fail(R_STRUCT, f"扫描该段时出错（{type(e).__name__}: {e}）")
         cat.segments.append(seg)
     return cat
 

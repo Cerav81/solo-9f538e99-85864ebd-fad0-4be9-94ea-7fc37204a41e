@@ -1,8 +1,11 @@
 {% extends "base.html" %}
 {% block title %}目录重建 · {{ vol }}{% endblock %}
+{% block head_extra %}
+  {% if banner and banner.refresh %}<meta http-equiv="refresh" content="2">{% endif %}
+{% endblock %}
 {% block content %}
 <div class="card">
-  <h2>带卷 {{ vol }} · 目录重建</h2>
+  <h2>带卷 {{ vol }} · 目录重建<span class="gen-badge">当前目录：第 {{ cat.generation }} 代</span></h2>
   <p>
     <form class="inline" method="post" action="{{ url_for('rescan', vol=vol) }}">
       <button type="submit" class="subtle">重新扫描（重建目录）</button>
@@ -18,8 +21,17 @@
     </form>
   </p>
   <p class="muted">扫描只做结束块结构检查并读取 meta.json（不计校验读量）；
-     “待核验”段可整卷核验或逐段按需核验，正文读量计入页首“重建”桶。</p>
+     “待核验”段可整卷核验或逐段按需核验，正文读量计入页首“重建”桶。
+     重扫会生成新的目录世代：旧核验若尚未收尾将标记为过期，其结论不写入新目录。</p>
 </div>
+
+{% if banner %}
+<div class="card banner banner-{{ banner.tone }}">
+  <h3>{{ banner.title }}</h3>
+  <p>{{ banner.text }}</p>
+  {% if banner.refresh %}<p class="muted">页面每 2 秒自动刷新，可观察核验进度；也可稍后手动刷新。</p>{% endif %}
+</div>
+{% endif %}
 
 <div class="card">
 <table>
